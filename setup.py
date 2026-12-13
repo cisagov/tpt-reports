@@ -96,6 +96,7 @@ setup(
         "docopt",
         "numpy",
         "pandas",
+        "pikepdf >= 3.2.0",
         "reportlab",
         "schema",
         "setuptools >= 24.2.0",

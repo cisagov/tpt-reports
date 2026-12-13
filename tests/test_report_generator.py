@@ -1,13 +1,15 @@
 """Tests for report_generator."""
 
 # Standard Python Libraries
-from datetime import datetime
 import json
+import os
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
 # Third-Party Libraries
 import pandas as pd
+import pikepdf
 import pytest
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle
@@ -66,27 +68,41 @@ def test_format_table(test_payloads_dataframe):
     assert table._cellvalues[1][7].text == "Test payload"
 
 
-def test_report_gen(test_dictionary):
-    """Validate that an instance of MyDocTemplate is generated."""
-    output_file_path = (
-        f"tests/data/TPT_Report_{datetime.today().strftime('%Y-%m-%d')}_test.pdf"
-    )
-    # Patch the MyDocTemplate class with a MagicMock
-    with patch("tpt_reports.report_generator.MyDocTemplate") as MockMyDocTemplate:
-        # Create a MagicMock instance and set attributes
-        mock_doc_instance = MockMyDocTemplate.return_value
-        mock_doc_instance.filename = output_file_path
-        mock_doc_instance.pagesize = letter
-        # Call the report_gen function, which now uses the mocked MyDocTemplate
-        result = report_generator.report_gen(
-            test_dictionary["tpt_info"], test_dictionary["payloads_clean"]
-        )
-        # Check that result is an instance of MyDocTemplate
-        MockMyDocTemplate.assert_called_once()
-        # Validate the file name output of result
-        assert result.filename == output_file_path
-        # Validate the page size of result
-        assert result.pagesize == (612.0, 792.0)
+def test_report_gen(test_dictionary, tmp_path, monkeypatch, capsys):
+    """Verify that the generated key opens an AES-256 encrypted report."""
+    monkeypatch.setenv("TPT_REPORT_KEY", "")
+    info = test_dictionary["tpt_info"]
+    info["output_directory"] = str(tmp_path)
+    doc = report_generator.report_gen(info, test_dictionary["payloads_clean"])
+
+    filename = f"TPT_Report_{report_generator.TODAYS_DATE_FOR_FILE_NAME}_test.pdf"
+    assert Path(doc.filename) == tmp_path / filename
+    assert doc.pagesize == letter
+    key = os.environ["TPT_REPORT_KEY"]
+    assert capsys.readouterr().out == f"REPORT KEY: {key}\n"
+    with pytest.raises(pikepdf.PasswordError):
+        pikepdf.Pdf.open(doc.filename)
+    with pytest.raises(pikepdf.PasswordError):
+        pikepdf.Pdf.open(doc.filename, password=key + "x")
+    with pikepdf.Pdf.open(doc.filename, password=key) as pdf:
+        assert pdf.encryption.R == 6
+        assert pdf.encryption.bits == 256
+        assert pdf.allow.modify_assembly
+        assert len(pdf.pages) == 3
+
+
+def test_encryption_failure(test_dictionary, tmp_path, monkeypatch, capsys):
+    """Do not leave a plaintext PDF or announce a key if encryption fails."""
+    monkeypatch.setenv("TPT_REPORT_KEY", "")
+    info = test_dictionary["tpt_info"]
+    info["output_directory"] = str(tmp_path)
+    with patch.object(pikepdf.Pdf, "save", side_effect=OSError):
+        with pytest.raises(OSError):
+            report_generator.report_gen(info, test_dictionary["payloads_clean"])
+
+    assert not list(tmp_path.glob("*.pdf"))
+    assert not os.environ["TPT_REPORT_KEY"]
+    assert "REPORT KEY:" not in capsys.readouterr().out
 
 
 @patch("tpt_reports.report_generator.utils.ImageReader")

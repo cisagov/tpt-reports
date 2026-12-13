@@ -2,12 +2,14 @@
 
 # Standard Python Libraries
 from datetime import datetime
+from io import BytesIO
 import os
 import secrets
 
 # Third-Party Libraries
 import numpy as np
 import pandas as pd
+import pikepdf
 from reportlab.lib import utils
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import letter
@@ -57,17 +59,28 @@ PAGE_WIDTH = defaultPageSize[0]
 class MyDocTemplate(BaseDocTemplate):
     """Extend the BaseDocTemplate to adjust Template."""
 
-    def __init__(self, filename, report_key, **kw):
+    def __init__(self, filename):
         """Initialize MyDocTemplate."""
-        # Set report_key as an environment variable
-        os.environ["TPT_REPORT_KEY"] = report_key
         # allowSplitting must be set prior to BaseDocTemplate per docs
         self.allowSplitting = 0
-        # Initialize document
-        BaseDocTemplate.__init__(self, filename, **kw)
-        # encrypt must be called after initialization per docs
-        self.encrypt = report_key
+        super().__init__(filename)
         self.pagesize = defaultPageSize
+
+    def build_encrypted(self, story, report_key):
+        """Render in memory so only the encrypted report is written to disk."""
+        encryption = pikepdf.Encryption(
+            user=report_key,
+            owner=secrets.token_hex(32),
+            R=6,
+            aes=True,
+            # Retain the existing permissions, including page rearrangement.
+            allow=pikepdf.Permissions(modify_assembly=True),
+        )
+        with BytesIO() as buffer:
+            self.multiBuild(story, filename=buffer)
+            buffer.seek(0)
+            with pikepdf.Pdf.open(buffer) as pdf:
+                pdf.save(self.filename, encryption=encryption)
 
 
 class ConditionalSpacer(Spacer):
@@ -227,9 +240,7 @@ def report_gen(tpt_info, payloads_list):
     tpt_report_filename = (
         f"TPT_Report_{TODAYS_DATE_FOR_FILE_NAME}_{tpt_info['assessment_id']}.pdf"
     )
-    doc = MyDocTemplate(
-        f"{tpt_info['output_directory']}/{tpt_report_filename}", report_key
-    )
+    doc = MyDocTemplate(f"{tpt_info['output_directory']}/{tpt_report_filename}")
 
     # frame: x, y, width, height
     title_frame = Frame(
@@ -441,6 +452,7 @@ def report_gen(tpt_info, payloads_list):
         )
     )
 
-    doc.multiBuild(Story)
-    print(f"REPORT KEY: {os.environ.get('TPT_REPORT_KEY')}")
+    doc.build_encrypted(Story, report_key)
+    os.environ["TPT_REPORT_KEY"] = report_key
+    print(f"REPORT KEY: {report_key}")
     return doc

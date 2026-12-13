@@ -7,7 +7,8 @@
 
 This package is used to generate and deliver CISA Technical Phishing Test (TPT)
 Reports. Reports are delivered locally and include an encrypted PDF attachment.
-The package collects raw data and creates an encrypted PDF.
+To open a report, use the generated report key and a PDF reader that supports
+AES-256 encryption (PDF security handler revision 6).
 
 ## Requirements ##
 
